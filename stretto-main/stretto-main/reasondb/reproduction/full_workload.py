@@ -178,7 +178,12 @@ def run_selected(profile, queries, state, run_dir, rows, executor, optimizer, re
                 frame = benchmark.results[query.query]
                 frame.to_csv(repeat_dir / "benchmark.csv", index=False)
 
-                reference = load_checkpoint(reference_dir, qid, outputs=("silver.csv",), status="reference")
+                # Score against row hashes taken from the in-memory reference frame, exactly as
+                # the 60-query loop does. Re-reading silver.csv would not be equivalent:
+                # normalize_for_comparison neutralizes datetime columns, which a CSV round
+                # trip turns into plain strings.
+                reference_outputs = ("silver.csv", "silver_hashes.json")
+                reference = load_checkpoint(reference_dir, qid, outputs=reference_outputs, status="reference")
                 if reference is None:
                     reference_dir.mkdir(parents=True, exist_ok=True)
                     set_stage("reference")
@@ -189,17 +194,25 @@ def run_selected(profile, queries, state, run_dir, rows, executor, optimizer, re
                                                         results_cache_dir=None)
                     reference_wall = time.perf_counter() - started
                     check_backend_errors(run_dir)
-                    labels.results[query.query].to_csv(reference_dir / "silver.csv", index=False)
+                    silver_frame = labels.results[query.query]
+                    silver_frame.to_csv(reference_dir / "silver.csv", index=False)
+                    signature = RowSignature.of(silver_frame)
+                    atomic_json(reference_dir / "silver_hashes.json",
+                                {"pandas_version": signature.pandas_version, "scheme": signature.scheme,
+                                 "n_rows": signature.n_rows, "hashes": [int(h) for h in signature.hashes]})
                     reference = {"query_index": index, "query_id": qid, "metrics_status": "reference",
                                  "reference_wall_s": reference_wall, "source_run_id": run_dir.name,
                                  "reference_pipelines": labels.tuned_pipelines[query.query],
-                                 "output_sha256": {"silver.csv": sha256(reference_dir / "silver.csv")}}
+                                 "output_sha256": {name: sha256(reference_dir / name) for name in reference_outputs}}
                     atomic_json(reference_dir / "completed.json", reference)
-                    del labels
-                import pandas as pd
-                silver = pd.read_csv(reference_dir / "silver.csv")
-                metrics = precision_recall_f1(*confusion_counts(RowSignature.of(frame).hashes,
-                                                                RowSignature.of(silver).hashes))
+                    del labels, silver_frame
+                import numpy as np
+                stored = json.loads((reference_dir / "silver_hashes.json").read_text(encoding="utf-8"))
+                predicted = RowSignature.of(frame)
+                if stored["scheme"] != predicted.scheme or stored["pandas_version"] != predicted.pandas_version:
+                    raise RuntimeError(f"Reference hashes for query {index} came from a different hashing setup")
+                metrics = precision_recall_f1(*confusion_counts(
+                    predicted.hashes, np.array(stored["hashes"], dtype=np.uint64)))
                 cost = benchmark.costs[query.query].to_json()
                 components = cost.get("component_times", {})
                 row = {"stage": "benchmark", "query_index": index, "repeat": repeat, "query_id": qid,
@@ -221,7 +234,7 @@ def run_selected(profile, queries, state, run_dir, rows, executor, optimizer, re
                 rows.append(row)
                 progress("running")
                 print(f"{label}: scored rows={len(frame)} F1={metrics['f1_score']:.4f} wall={elapsed:.1f}s", flush=True)
-                del benchmark, frame, silver
+                del benchmark, frame
     progress("completed")
 
 

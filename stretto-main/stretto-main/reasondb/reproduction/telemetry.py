@@ -646,7 +646,7 @@ def summarize(directory):
                         if row["name"] == "cpu_to_cuda":
                             item_batch["h2d_count"] += observations
                     if row.get("query_id") is not None:
-                        query_keys = ("query_index", "query_id", "role", "stage", "phase", "name")
+                        query_keys = ("query_index", "repeat", "query_id", "role", "stage", "phase", "name")
                         query_key = tuple(row.get(k) for k in query_keys)
                         query_item = query_groups.setdefault(query_key, {
                             **dict(zip(query_keys, query_key)), "observations": 0,
@@ -714,7 +714,7 @@ def summarize(directory):
     (directory / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     if query_groups:
         with (directory / "per_query_spans.csv").open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=("query_index", "query_id", "role", "stage", "phase", "name",
+            writer = csv.DictWriter(handle, fieldnames=("query_index", "repeat", "query_id", "role", "stage", "phase", "name",
                                                        "observations", "cpu_wall_sum_s", "gpu_elapsed_sum_s"))
             writer.writeheader()
             writer.writerows(query_groups.values())

@@ -2,6 +2,7 @@
 
 更新：2026-12-02。給負責租 GPU、執行實驗的人（或 Claude）看。照順序做，每一步都有「怎樣算過」。
 背景與定義見 `docs/baseline_definition.md`，與上游的差異見 `docs/changes_vs_upstream.md`。
+無人值守執行與跑完後的分析，見 `docs/handoff_baseline_5x3.md`（與本手冊衝突時以它的第 4 節為準）。
 
 ## 這次要做什麼
 
@@ -45,7 +46,7 @@ git log -1 --format='%H %s'
 /opt/venv/bin/python scripts/fetch_rotowire.py
 /opt/venv/bin/python scripts/package_full_rotowire.py
 rm -rf dist/stretto-full-rotowire && /opt/venv/bin/python -m zipfile -e dist/stretto-full-rotowire.zip dist
-/opt/venv/bin/python dist/stretto-full-rotowire/scripts/run_full_rotowire.py --check --config configs/baseline_rotowire5x3.json
+/opt/venv/bin/python dist/stretto-full-rotowire/scripts/run_full_rotowire.py --check --config configs/baseline_rotowire5x3.json --action profile-light
 ```
 
 **過關**：最後印出 `Offline checks passed`。打包時印出的 `Source tree SHA256` 要記下來。

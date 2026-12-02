@@ -36,7 +36,7 @@ def package(destination):
                      "configs/rotowire_full60.json", "configs/baseline_rotowire60.json",
                      "configs/baseline_rotowire5x3.json",
                      "configs/source_provenance.json", "docs/full_rotowire_vast.md",
-                     "docs/baseline_runbook.md", "docs/baseline_definition.md",
+                     "docs/baseline_runbook.md", "docs/baseline_definition.md", "docs/handoff_baseline_5x3.md",
                      "docs/changes_vs_upstream.md", "docker/image.txt"):
         files[relative] = ROOT / relative
     # Phase-0 seed (filter stats, 60 queries, GPT-4o config pins); hashes are in the config.

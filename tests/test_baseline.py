@@ -309,7 +309,10 @@ def test_selected_queries_round_robin_reference_once_and_resume(monkeypatch, tmp
             calls.append((self.name, full.query_id(query)))
             if self.name == "optim_global" and failure["enabled"] and len(calls) == 5:
                 raise RuntimeError("injected backend failure")
-            return SimpleNamespace(results={query.query: pd.DataFrame({"value": [12]})},
+            # A datetime column: scoring must match the in-memory comparison even for
+            # repeats that reuse a stored reference (a CSV round trip would not).
+            frame = pd.DataFrame({"value": [12, 7], "date": pd.to_datetime(["2015-01-01", "2015-02-03"])})
+            return SimpleNamespace(results={query.query: frame},
                                    costs={query.query: SimpleNamespace(to_json=lambda: {"execution": 1})},
                                    tuned_pipelines={query.query: ["offline fixture"]})
 
@@ -370,6 +373,8 @@ def test_selected_queries_round_robin_reference_once_and_resume(monkeypatch, tmp
     rows_ = list(csv.DictReader((second / "metrics.csv").open()))
     assert [(r["query_index"], r["repeat"]) for r in rows_] == [
         ("1", "1"), ("6", "1"), ("15", "1"), ("1", "2"), ("6", "2"), ("15", "2")]
+    assert all(float(r["f1_score"]) == 1.0 for r in rows_)
     state = Path(config["experiment_dir"]) / "state"
     assert (state / "query-015/reference/completed.json").exists()
+    assert json.loads((state / "query-015/reference/silver_hashes.json").read_text())["hashes"]
     assert (state / "query-006/repeat-2/benchmark.csv").exists()
