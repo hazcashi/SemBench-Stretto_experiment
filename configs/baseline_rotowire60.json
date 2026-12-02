@@ -1,0 +1,33 @@
+{
+  "name": "baseline_rotowire60_v1",
+  "workload": "rotowire_random",
+  "expected_queries": 60,
+  "results_group": "baseline-rotowire60",
+  "small": {"key": "llama3B", "revision": "0cb88a4f764b7a12671c53f0838cd831a0843b95"},
+  "large": {"key": "llama8B", "revision": "0e9e39f249a16976918f6564b8830bc894c89659"},
+  "embedding_revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+  "compression_ratio": 0.8,
+  "press_name": "expected_attention",
+  "reports_limit": 728,
+  "precision": 0.9,
+  "recall": 0.9,
+  "seed": 42,
+  "batch_size": "auto",
+  "sample_size": 100,
+  "readiness_timeout_s": 1800,
+  "min_free_disk_gib": 100,
+  "metadata_workaround": "v2",
+  "stack_dump_interval_s": 120,
+  "seed_state": {
+    "path": "configs/baseline_seed/rotowire60-20261028",
+    "source": "state/ of /results/full-rotowire60/dfd4e05053fa-profile (run stopped after 51/60 on 2026-10-29); phase 0 by run 20261028T052541Z-126b9bea",
+    "files": {
+      "filter_stats.json": "584ec479a756fe0a0628627a0db26cb97a6527d2dc982e13e46b048ffc90e877",
+      "queries.json": "863231f8a6be9a9b960cc49926ecf0ae56708088745dccf6238eb3bff265c80a",
+      "prompt_pins.json": "8a59d38e056f0f9b2073ba07751e5008138cbde344ae2a5eb8489d832163b033",
+      "preparation.json": "60609b9b4c36af27f9dd5d98922d48bbefa87570a9814941bc67795254a26089",
+      "identity.json": "138f73f90a64df74dd8b7db8c5d8901f39713edbc2bc95f529d017805d0ba9ef"
+    }
+  },
+  "quality_cost_source": "bootstrap priors adapted from upstream TEXT_SPECS, not measurements for 8B/3B"
+}

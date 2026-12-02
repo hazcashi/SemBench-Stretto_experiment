@@ -12,6 +12,9 @@ results/
 /stretto-results/*
 !/stretto-results/README.md
 !/stretto-results/analysis/
+!/stretto-results/analysis_51/
+!/stretto-results/batch_sweep_728/
+!/stretto-results/batch_sweep_1_64/
 !/stretto-results/raw-results-20261022.zip
 !/stretto-results/archive-manifest.json
 !/stretto-results/remote-inventory.json

@@ -1,0 +1,5 @@
+{
+  "archive_member": "results/logging/20261028T052541Z-126b9bea/full-query-000/query-0/tuning_workflow/llm-configure-0/logging.log",
+  "line": "2026-10-28 08:35:12,904 - file.reasondb.reasoning.llm.~.full-query-000.query-0.tuning_workflow.llm-configure-0 - DEBUG - Using cached response",
+  "scope": "formal-query LLM reply-cache hit; not local-model answer replay"
+}

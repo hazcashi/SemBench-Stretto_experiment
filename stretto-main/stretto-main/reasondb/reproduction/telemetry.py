@@ -2,6 +2,17 @@
 
 Wall intervals can overlap (prefetch threads, nested generation/forward spans).
 They are observations, never an additive end-to-end breakdown.
+
+Modes (``Probe.mode``):
+- ``off``: every helper falls straight through to the wrapped call.
+- ``light``: timing runs. Per span only ``perf_counter`` plus an in-memory sum keyed
+  by (batch, name); CUDA events only for forward/generation spans; nothing is written
+  until the request ends (one synchronize + one file append per request). No
+  allocator queries, fault counters or profiler annotations per span.
+- ``detailed``: diagnostic runs. One JSONL row per span with memory/fault fields and
+  optional torch/nsys annotations. Its per-span bookkeeping is costly (~1 ms/span
+  inferred on the KV path) and must not be used for runs whose times are reported
+  or fed to the optimizer.
 """
 from contextlib import contextmanager
 import csv
@@ -19,6 +30,11 @@ import uuid
 
 SCHEMA = 1
 ACTIVE = None
+MODES = ("off", "light", "detailed")
+# Light mode records CUDA events only for these coarse, few-per-batch spans.
+LIGHT_GPU_SPANS = frozenset({"vanilla_prefill", "cached_query_prefill", "decode",
+                             "generation", "cache_build_prefill", "cache_assembly"})
+LIGHT_SUM_FIELDS = ("tensor_bytes", "input_tokens", "file_bytes")
 
 
 def proc_stat(text):
@@ -115,10 +131,15 @@ class TraceQuota:
 
 
 class Probe:
-    def __init__(self, directory, role, model, torch, engine="none", detailed=False):
+    def __init__(self, directory, role, model, torch, engine="none", detailed=False, mode=None):
         self.directory, self.role, self.model = Path(directory), role, model
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.torch, self.engine, self.detailed = torch, engine, detailed
+        self.torch, self.engine = torch, engine
+        self.mode = mode or ("detailed" if detailed else "off")
+        if self.mode not in MODES:
+            raise ValueError(f"telemetry mode must be one of {MODES}")
+        self.light = {}
+        self.light_events = []
         self.lock = threading.Lock()
         self.local = threading.local()
         self.quota = TraceQuota()
@@ -128,6 +149,14 @@ class Probe:
         self.forward_times = {"prefill_s": 0., "decode_s": 0.}
         self.forward_observed = False
 
+    @property
+    def detailed(self):
+        return self.mode == "detailed"
+
+    @detailed.setter
+    def detailed(self, value):
+        self.mode = "detailed" if value else "off"
+
     def write(self, kind, **data):
         row = {"schema_version": SCHEMA, "kind": kind, "at": time.time(),
                "pid": os.getpid(), "role": self.role, "model": self.model,
@@ -135,6 +164,93 @@ class Probe:
         with self.lock:
             with (self.directory / f"{self.role}_phases.jsonl").open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row) + "\n")
+
+    def write_many(self, rows):
+        if not rows:
+            return
+        with self.lock:
+            with (self.directory / f"{self.role}_phases.jsonl").open("a", encoding="utf-8") as handle:
+                handle.write("".join(json.dumps(row) + "\n" for row in rows))
+
+    def light_add(self, name, seconds, batch_id=None, **fields):
+        """Accumulate one light-mode observation: a dict update under a lock."""
+        key = (batch_id, name)
+        with self.lock:
+            item = self.light.get(key)
+            if item is None:
+                item = self.light[key] = {"observations": 0, "cpu_wall_s": 0.}
+            item["observations"] += 1
+            item["cpu_wall_s"] += seconds
+            for field, value in fields.items():
+                if value is None:
+                    continue
+                if field.startswith("peak_"):
+                    item[field] = max(item.get(field) or 0, value)
+                else:
+                    item[field] = item.get(field, 0) + value
+
+    @contextmanager
+    def light_span(self, name, gpu=False, **metadata):
+        batch_id = getattr(self.local, "batch_id", None)
+        events = None
+        if gpu and name in LIGHT_GPU_SPANS:
+            try:
+                events = (self.torch.cuda.Event(enable_timing=True), self.torch.cuda.Event(enable_timing=True))
+                events[0].record()
+            except Exception:
+                events = None
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            seconds = time.perf_counter() - start
+            if events:
+                try:
+                    events[1].record()
+                except Exception:
+                    events = None
+            self.light_add(name, seconds, batch_id,
+                           **{k: metadata[k] for k in LIGHT_SUM_FIELDS if metadata.get(k)})
+            if events:
+                with self.lock:
+                    self.light_events.append((events[0], events[1], (batch_id, name)))
+
+    def flush_light(self):
+        """Resolve CUDA events once per request and write one row per (batch, name)."""
+        with self.lock:
+            items, self.light = self.light, {}
+            events, self.light_events = self.light_events, []
+        if not items:
+            return
+        available = bool(events)
+        if events:
+            try:
+                self.torch.cuda.synchronize()
+            except Exception as exc:
+                available = False
+                self.limitation("cuda_event_timing", exc)
+        for start, end, key in events:
+            item = items.get(key)
+            if item is None:
+                continue
+            seconds = None
+            if available:
+                try:
+                    seconds = start.elapsed_time(end) / 1000
+                except Exception as exc:
+                    self.limitation("cuda_event_timing", exc)
+            if seconds is None:
+                item["gpu_timing_status"] = "unavailable"
+                continue
+            item["gpu_elapsed_s"] = item.get("gpu_elapsed_s", 0.) + seconds
+            name = key[1]
+            if name in ("vanilla_prefill", "cached_query_prefill", "decode"):
+                self.forward_observed = True
+                self.forward_times["decode_s" if name == "decode" else "prefill_s"] += seconds
+        base = {"schema_version": SCHEMA, "kind": "span_agg", "at": time.time(), "pid": os.getpid(),
+                "role": self.role, "model": self.model, **self.context, "telemetry_mode": "light"}
+        self.write_many([{**base, "batch_id": batch_id, "name": name, "gpu_elapsed_s": None, **item}
+                         for (batch_id, name), item in items.items()])
 
     def limitation(self, feature, exc):
         self.write("limitation", feature=feature, status="unavailable", reason=str(exc))
@@ -153,6 +269,8 @@ class Probe:
         self.torch.cuda.reset_peak_memory_stats()
         self.forward_times = {"prefill_s": 0., "decode_s": 0.}
         self.forward_observed = False
+        with self.lock:
+            self.light, self.light_events = {}, []
         self.before = proc_counters()
         self.capture_peaks()
 
@@ -165,6 +283,7 @@ class Probe:
                 self.peaks["reserved_bytes"] = max(self.peaks["reserved_bytes"], reserved)
 
     def finish_request(self):
+        self.flush_light()
         self.flush()
         self.capture_peaks()
         self.write("request_resources", counters=proc_counters(),
@@ -199,8 +318,12 @@ class Probe:
 
     @contextmanager
     def span(self, name, gpu=False, **metadata):
-        if not self.detailed:
+        if self.mode == "off":
             yield
+            return
+        if self.mode == "light":
+            with self.light_span(name, gpu, **metadata):
+                yield
             return
         start = time.perf_counter()
         context = self.context.copy()
@@ -257,6 +380,22 @@ class Probe:
     @contextmanager
     def batch(self, route, index):
         self.local.batch_id = f"{self.context.get('request_id', 'standalone')}:{route}:{index}"
+        if self.mode != "detailed":
+            # Light/off: no trace and no per-batch synchronize; events resolve at request end.
+            start = time.perf_counter()
+            try:
+                yield
+            finally:
+                if self.mode == "light":
+                    peak = None
+                    try:
+                        peak = self.torch.cuda.max_memory_allocated()
+                    except Exception:
+                        pass
+                    self.light_add("batch", time.perf_counter() - start, self.local.batch_id,
+                                   peak_allocated_bytes=peak)
+                self.local.batch_id = None
+            return
         trace = None
         selected = self.engine != "none" and self.quota.claim(self.context.get("stage"), route)
         normalized = "vanilla" if route == "direct" else route
@@ -336,20 +475,37 @@ def synchronize():
 
 
 def transfer(tensor, device, **kwargs):
+    probe = ACTIVE
+    if probe is None or probe.mode == "off":
+        return tensor.to(device, **kwargs)
     import torch
     target = torch.device(device)
     source = tensor.device
     if source.type == target.type and (target.index is None or source.index == target.index):
         return tensor.to(device, **kwargs)
     direction = f"{source.type}_to_{target.type}"
+    if probe.mode == "light":
+        # Fast path. Upstream H2D copies are blocking (pageable source, H2D_NON_BLOCKING
+        # False), so CPU wall around .to() covers the copy itself.
+        start = time.perf_counter()
+        result = tensor.to(device, **kwargs)
+        probe.light_add(direction, time.perf_counter() - start, getattr(probe.local, "batch_id", None),
+                        tensor_bytes=tensor.numel() * tensor.element_size())
+        return result
     with span(direction, gpu=True, tensor_bytes=tensor.numel() * tensor.element_size()):
         return tensor.to(device, **kwargs)
 
 
 def load_cache(path, **kwargs):
     import torch
-    if ACTIVE is None or not ACTIVE.detailed:
+    if ACTIVE is None or ACTIVE.mode == "off":
         return torch.load(path, **kwargs)
+    if ACTIVE.mode == "light":
+        start = time.perf_counter()
+        result = torch.load(path, **kwargs)
+        ACTIVE.light_add("cache_file_load", time.perf_counter() - start,
+                         getattr(ACTIVE.local, "batch_id", None), file_bytes=os.path.getsize(path))
+        return result
     before = proc_counters() if ACTIVE and ACTIVE.detailed else None
     with span("cache_file_load", file_bytes=Path(path).stat().st_size,
               io_scope="process counters; may include concurrent prefetch/readahead"):
@@ -391,7 +547,7 @@ def generated_tokens(sequences, input_length, eos_ids, pad_id):
 
 
 def generate(model, **kwargs):
-    if ACTIVE is None or not ACTIVE.detailed:
+    if ACTIVE is None or ACTIVE.mode == "off":
         return model.generate(**kwargs)
     probe = ACTIVE
     forward_count = 0
@@ -420,9 +576,14 @@ def generate(model, **kwargs):
         eos = kwargs.get("eos_token_id", getattr(config, "eos_token_id", None))
         counts = generated_tokens(result.sequences.detach().cpu().tolist(), input_length,
                                   eos, kwargs.get("pad_token_id", getattr(config, "pad_token_id", None)))
-        probe.write("generation", cpu_wall_s=generation_cpu_s, forward_count=forward_count,
-                    decode_forward_count=max(0, forward_count - 1), output_tokens=sum(counts),
-                    output_tokens_per_item=counts, cached_prefix=cached)
+        if probe.mode == "light":
+            probe.light_add("generation_tokens", 0., getattr(probe.local, "batch_id", None),
+                            forward_count=forward_count, decode_forward_count=max(0, forward_count - 1),
+                            output_tokens=sum(counts))
+        else:
+            probe.write("generation", cpu_wall_s=generation_cpu_s, forward_count=forward_count,
+                        decode_forward_count=max(0, forward_count - 1), output_tokens=sum(counts),
+                        output_tokens_per_item=counts, cached_prefix=cached)
         if forward_count == 0:
             probe.limitation("forward_hooks", "generate did not invoke the model forward hooks")
         return result
@@ -454,7 +615,13 @@ def summarize(directory):
                         "generation_cpu_s": None, "output_tokens": None, "decode_forward_count": None,
                         "prefill_gpu_s": None, "decode_gpu_s": None, "h2d_bytes": 0, "d2h_bytes": 0,
                         "h2d_gpu_s": None, "d2h_gpu_s": None, "peak_allocated_bytes": None,
-                        "peak_reserved_bytes": None})
+                        "peak_reserved_bytes": None, "batch_wall_s": None, "h2d_cpu_s": None,
+                        "h2d_count": 0, "prefetch_wait_s": None, "cache_assembly_s": None})
+                if row["kind"] == "span_agg" and row.get("name") == "generation_tokens":
+                    if item_batch is not None:
+                        item_batch.update(output_tokens=row.get("output_tokens"),
+                                          decode_forward_count=row.get("decode_forward_count"))
+                    continue
                 if row["kind"] == "generation" and item_batch is not None:
                     item_batch.update(generation_cpu_s=row["cpu_wall_s"], output_tokens=row["output_tokens"],
                                       decode_forward_count=row["decode_forward_count"])
@@ -467,14 +634,24 @@ def summarize(directory):
                     limitations.append(row)
                 elif row["kind"] == "trace":
                     traces.append(row)
-                elif row["kind"] == "span":
+                elif row["kind"] in ("span", "span_agg"):
+                    observations = row.get("observations", 1)
+                    if row["kind"] == "span_agg" and row["name"] == "generation" and item_batch is not None:
+                        item_batch["generation_cpu_s"] = row["cpu_wall_s"]
+                    if item_batch is not None:
+                        extra = {"batch": "batch_wall_s", "cpu_to_cuda": "h2d_cpu_s",
+                                 "prefetch_wait": "prefetch_wait_s", "cache_assembly": "cache_assembly_s"}.get(row["name"])
+                        if extra:
+                            item_batch[extra] = (item_batch[extra] or 0) + row["cpu_wall_s"]
+                        if row["name"] == "cpu_to_cuda":
+                            item_batch["h2d_count"] += observations
                     if row.get("query_id") is not None:
                         query_keys = ("query_index", "query_id", "role", "stage", "phase", "name")
                         query_key = tuple(row.get(k) for k in query_keys)
                         query_item = query_groups.setdefault(query_key, {
                             **dict(zip(query_keys, query_key)), "observations": 0,
                             "cpu_wall_sum_s": 0., "gpu_elapsed_sum_s": None})
-                        query_item["observations"] += 1
+                        query_item["observations"] += observations
                         query_item["cpu_wall_sum_s"] += row["cpu_wall_s"]
                         if row.get("gpu_elapsed_s") is not None:
                             query_item["gpu_elapsed_sum_s"] = (query_item["gpu_elapsed_sum_s"] or 0) + row["gpu_elapsed_s"]
@@ -492,7 +669,7 @@ def summarize(directory):
                     key = tuple(row.get(k) for k in fields[:4])
                     item = groups.setdefault(key, {**dict(zip(fields[:4], key)), "observations": 0,
                         "cpu_wall_sum_s": 0., "gpu_elapsed_sum_s": None, "tensor_bytes": 0, "input_tokens": 0})
-                    item["observations"] += 1
+                    item["observations"] += observations
                     item["cpu_wall_sum_s"] += row["cpu_wall_s"]
                     if row.get("gpu_elapsed_s") is not None:
                         item["gpu_elapsed_sum_s"] = (item["gpu_elapsed_sum_s"] or 0) + row["gpu_elapsed_s"]
@@ -547,7 +724,8 @@ def summarize(directory):
         writer.writerows(groups.values())
     batch_fields = ["role", "stage", "phase", "request_id", "batch_id", "generation_cpu_s", "output_tokens",
                     "decode_forward_count", "prefill_gpu_s", "decode_gpu_s", "h2d_bytes", "d2h_bytes",
-                    "h2d_gpu_s", "d2h_gpu_s", "peak_allocated_bytes", "peak_reserved_bytes"]
+                    "h2d_gpu_s", "d2h_gpu_s", "peak_allocated_bytes", "peak_reserved_bytes",
+                    "batch_wall_s", "h2d_cpu_s", "h2d_count", "prefetch_wait_s", "cache_assembly_s"]
     with (directory / "batches.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=batch_fields)
         writer.writeheader()

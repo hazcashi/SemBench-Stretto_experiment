@@ -1,0 +1,121 @@
+{
+  "selected": [
+    [
+      {
+        "operator": "TraditionalJoin",
+        "operator_config": {
+          "join_condition": "{players.name} = {players_to_games.name}",
+          "join_type": "inner",
+          "__expression__": "{players.name} equals {players_to_games.name}"
+        },
+        "tuning_parameters": {},
+        "inputs": [
+          "players",
+          "players_to_games"
+        ],
+        "output": "joined_players_games"
+      },
+      {
+        "operator": "TraditionalJoin",
+        "operator_config": {
+          "join_condition": "{joined_players_games.game_id} = {reports.game_id}",
+          "join_type": "inner",
+          "__expression__": "{joined_players_games.game_id} equals {reports.game_id}"
+        },
+        "tuning_parameters": {},
+        "inputs": [
+          "joined_players_games",
+          "reports"
+        ],
+        "output": "joined_all"
+      }
+    ],
+    [
+      {
+        "operator": "TextQaExtract-LLMTextQABackend-meta-llama/Llama-3.2-3B-Instruct-cr0.0-vanilla",
+        "operator_config": {
+          "question_template": "How many points did {joined_all.name} score?",
+          "context": "joined_all.report",
+          "data_type": "DataType.INT",
+          "__expression__": "Extract the [points] from {joined_all.report} for each {joined_all.name}"
+        },
+        "tuning_parameters": {
+          "__not_allow_accept_fraction__": 0.0,
+          "__not_allow_discard_fraction__": 0.0
+        },
+        "inputs": [
+          "joined_all"
+        ],
+        "output": "with_points"
+      },
+      {
+        "operator": "TextQaExtract-LLMTextQABackend-meta-llama/Llama-3.1-8B-Instruct-cr0.0-vanilla",
+        "operator_config": {
+          "question_template": "How many points did {with_points.name} score?",
+          "context": "with_points.report",
+          "data_type": "DataType.INT",
+          "__expression__": "Extract the [points] from {with_points.report} for each {with_points.name}"
+        },
+        "tuning_parameters": {},
+        "inputs": [
+          "with_points"
+        ],
+        "output": "with_points"
+      },
+      {
+        "operator": "TextQaExtract-LLMTextQABackend-meta-llama/Llama-3.1-8B-Instruct-cr0.0-vanilla",
+        "operator_config": {
+          "question_template": "How many assists did {with_points.name} make?",
+          "context": "with_points.report",
+          "data_type": "DataType.INT",
+          "__expression__": "Extract the [assists] from {with_points.report} for each {with_points.name}"
+        },
+        "tuning_parameters": {},
+        "inputs": [
+          "with_points"
+        ],
+        "output": "with_points_and_assists"
+      }
+    ]
+  ],
+  "actual_formal_operators": [
+    {
+      "batch": 32,
+      "role": "sweep",
+      "operator": "TextQaExtract-LLMTextQABackend-meta-llama/Llama-3.2-3B-Instruct-cr0.0-vanilla",
+      "operation_class": "TextQaExtract",
+      "seconds": 241.04301782790571,
+      "n_input_rows": 4699,
+      "runtime": 240.87570071221748,
+      "monetary_cost": 0.0,
+      "fake_cost": 4229.1,
+      "phase": "execution",
+      "step_expression": "Extract the [points] from {joined_all.report} for each {joined_all.name}",
+      "model_name": "meta-llama/Llama-3.2-3B-Instruct",
+      "effective_compression_ratio": 0.0,
+      "materialized_compression_ratio": 0.0,
+      "vanilla": true,
+      "keep_in_memory": false,
+      "run_id": "20261029T134839Z-86998bd6"
+    },
+    {
+      "batch": 32,
+      "role": "sweep",
+      "operator": "TextQaExtract-LLMTextQABackend-meta-llama/Llama-3.1-8B-Instruct-cr0.0-vanilla",
+      "operation_class": "TextQaExtract",
+      "seconds": 547.9752715760842,
+      "n_input_rows": 4699,
+      "runtime": 547.7630510329756,
+      "monetary_cost": 0.0,
+      "fake_cost": 4229.1,
+      "phase": "execution",
+      "step_expression": "Extract the [assists] from {with_points.report} for each {with_points.name}",
+      "model_name": "meta-llama/Llama-3.1-8B-Instruct",
+      "effective_compression_ratio": 0.0,
+      "materialized_compression_ratio": 0.0,
+      "vanilla": true,
+      "keep_in_memory": false,
+      "run_id": "20261029T134839Z-86998bd6"
+    }
+  ]
+}

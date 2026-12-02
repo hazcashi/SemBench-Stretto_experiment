@@ -1,0 +1,16 @@
+{
+  "scope": "2026-10-22 fixed query, 728 reports; no new inference",
+  "raw_inputs_verified": 36,
+  "execution_request_items": [
+    4699,
+    4699
+  ],
+  "script_sha256": "02a3584c25f5e49a625804ab7abadd9a98862bccaaf39a304f2bf62f30afa963",
+  "source_sha256": {
+    "stretto-results\\analysis\\analysis_summary.json": "b4dc4da8591159a30f76be8e674f31f7ae5f01a9b0e7c749cb5424df7ef29d80",
+    "stretto-results\\analysis\\phase_spans.csv": "d94a68facd162db43e5d38d3582702f9b73734479d80993894ff9dc902606522",
+    "stretto-results\\analysis\\requests.csv": "adc5aa753f675a73448cf070b91bfc6d97ddf708c6cf8fde5be3a8d035f8784e",
+    "stretto-results\\analysis\\candidate_latency.csv": "f223f977b17d819c4f78b76740d5e46eafaaddff6b1b268a709906f6aa354fe1",
+    "stretto-results\\results\\20261022T094727Z-ab3bbe42\\manifest.json": "8c696de970130079e5a9880a96cb875f0e0db632c7b2e1371b6354de0af8d4ce"
+  }
+}

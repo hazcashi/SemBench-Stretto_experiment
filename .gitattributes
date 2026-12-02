@@ -9,3 +9,5 @@ Dockerfile text eol=lf
 # Generated vector paths contain intentional whitespace; review the PNG/PDF instead.
 stretto-results/analysis/*.svg -diff linguist-generated=true
 stretto-results/analysis/report.html -diff linguist-generated=true
+# Seed files are verified by SHA256 in configs/baseline_rotowire60.json; never convert line endings.
+configs/baseline_seed/** -text

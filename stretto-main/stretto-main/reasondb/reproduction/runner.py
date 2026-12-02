@@ -2,6 +2,7 @@
 import argparse
 import csv
 from datetime import datetime, timezone
+import faulthandler
 import json
 import logging
 import os
@@ -98,9 +99,27 @@ def backend_command(profile_path, role, trace_dir=None):
         if engine == "nsys":
             from reasondb.reproduction.nsight import command as nsight_command
             command = nsight_command(command, Path(trace_dir).parent, role)
-    if os.environ.get("STRETTO_DETAILED_PROFILE") == "1":
-        command += ["--detailed"]
+    mode = os.environ.get("STRETTO_TELEMETRY")
+    if mode is None and os.environ.get("STRETTO_DETAILED_PROFILE") == "1":
+        mode = "detailed"
+    if mode and mode != "off":
+        command += ["--telemetry", mode]
     return command
+
+
+def meminfo():
+    """Host RAM / page-cache snapshot; KV reads are warm or cold depending on Cached."""
+    try:
+        fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        return {key: int(fields[key].split()[0]) * 1024 for key in ("MemTotal", "MemAvailable", "Cached")
+                if key in fields}
+    except (OSError, ValueError):
+        return {"status": "unavailable"}
+
+
+def directory_bytes(path):
+    path = Path(path)
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) if path.exists() else 0
 
 
 def smoke_model(model, cache_dir):
@@ -266,30 +285,57 @@ def run_queries(profile, subset_dir, run_dir, *, nl_smoke=False):
             writer.writerows({k: row.get(k) for k in writer.fieldnames} for row in rows)
 
 
-def run(profile, profile_path, run_dir, tracing=False, trace_engine="torch", *, nl_smoke=False):
+def run(profile, profile_path, run_dir, tracing=False, trace_engine="torch", *, nl_smoke=False,
+        telemetry=None, action="run", overhead_args=None):
     import torch
     from huggingface_hub import __version__ as hf_version
     cache = Path(os.environ["REASONDB_CACHE_DIR"])
     profiling_dir = run_dir / "profiling"
     profiling_dir.mkdir(exist_ok=True)
+    telemetry = telemetry or ("detailed" if tracing else "off")
     previous_environment = {key: os.environ.get(key) for key in (
-        "STRETTO_STAGE_FILE", "STRETTO_TRACE_ENGINE", "STRETTO_DETAILED_PROFILE")}
+        "STRETTO_STAGE_FILE", "STRETTO_TRACE_ENGINE", "STRETTO_DETAILED_PROFILE", "STRETTO_TELEMETRY")}
     os.environ["STRETTO_STAGE_FILE"] = str(profiling_dir / "stage.txt")
     os.environ["STRETTO_TRACE_ENGINE"] = trace_engine
-    os.environ["STRETTO_DETAILED_PROFILE"] = "1" if tracing else "0"
+    os.environ["STRETTO_DETAILED_PROFILE"] = "1" if telemetry == "detailed" else "0"
+    # The overhead A/B starts servers in off mode and switches modes per request itself.
+    os.environ["STRETTO_TELEMETRY"] = "off" if action == "overhead" else telemetry
     set_stage("preflight")
+    workaround = profile.get("metadata_workaround")
+    workaround_description = None
+    if workaround == "v2":
+        from reasondb.reproduction import metadata_workaround
+        metadata_workaround.install()
+        metadata_workaround.install_cleanup_timing()
+        workaround_description = metadata_workaround.DESCRIPTION
+    stack_interval = profile.get("stack_dump_interval_s")
+    stack_log = None
     manifest = {"run_id": run_dir.name, "started_utc": datetime.now(timezone.utc).isoformat(),
                 "status": "running", "profile": profile, "python": platform.python_version(),
                 "torch": torch.__version__, "cuda": torch.version.cuda, "huggingface_hub": hf_version,
                 "image": os.environ.get("STRETTO_IMAGE_REF"), "image_id": os.environ.get("STRETTO_IMAGE_ID"),
                 "source_revision": os.environ.get("STRETTO_SOURCE_REVISION"),
-                "profile_enabled": tracing, "sampling_interval_s": 1,
+                "action": action,
+                "telemetry_mode": ("switched per request (A/B)" if action == "overhead"
+                                   else os.environ["STRETTO_TELEMETRY"]),
+                "profile_enabled": telemetry != "off", "sampling_interval_s": 1,
+                "sampling_scope": "separate thread: psutil process sample + nvidia-smi subprocess once per second",
+                "batch_size_setting": profile["batch_size"],
+                "batch_size_semantics": ("upstream auto-estimate per request from free VRAM; actual sizes in "
+                                         "*_requests.jsonl inference_stats.batch_size"
+                                         if profile["batch_size"] == "auto" else "fixed for KV, vanilla and direct"),
+                "metadata_workaround": workaround_description,
+                "seed_state": profile.get("seed_state"),
+                "stack_dump_interval_s": stack_interval,
+                "host_memory_at_start": meminfo(),
+                "kv_cache_bytes_before_run": directory_bytes(cache),
                 "result_cache_enabled": False,
                 "nl_smoke_enabled": nl_smoke,
                 "benchmark_plan_source": ("upstream RotowireRandom generator, 8B filter statistics"
                                           if profile.get("workload") == "rotowire_random"
                                           else "upstream ROTOWIRE_QUERIES fixed logical plans"),
                 "expected_queries": profile.get("expected_queries", 1),
+                "query_indices": profile.get("query_indices"), "repeats": profile.get("repeats", 1),
                 "source_tree_sha256": os.environ.get("STRETTO_SOURCE_TREE_SHA256"),
                 "inference_max_new_tokens": {"boolean": 4, "extract": 64},
                 "request_concurrency": 1,
@@ -298,10 +344,17 @@ def run(profile, profile_path, run_dir, tracing=False, trace_engine="torch", *, 
                 "optimizer_device": "cpu",
                 "cache_existed_before_run": cache.exists() and any(cache.iterdir()),
                 "trace_engine": trace_engine if tracing else "none",
-                "prefill_decode_separation": "forward CUDA events and CPU spans" if tracing else "disabled in baseline",
-                "profiling_overhead": "not yet measured; compare independent runs",
-                "trace_scope": "first benchmark batch per model and route, including optimizer samples"}
+                "prefill_decode_separation": "forward CUDA events" if telemetry != "off" else "disabled",
+                "profiling_overhead": ("measured by the separate 'overhead' action (overhead_ab_summary.json); "
+                                       "not measured inside this run"),
+                "trace_scope": ("first benchmark batch per model and route, including optimizer samples"
+                                if tracing else "no kernel trace")}
     started = time.perf_counter()
+    if stack_interval:
+        # Hang diagnostics only: one all-thread stack dump per interval, no per-call cost.
+        stack_log = (run_dir / "python-stacks.log").open("a")
+        faulthandler.enable(file=stack_log, all_threads=True)
+        faulthandler.dump_traceback_later(stack_interval, repeat=True, file=stack_log)
     try:
         write_json(run_dir / "manifest.json", manifest)
         if tracing and trace_engine == "nsys":
@@ -340,12 +393,19 @@ def run(profile, profile_path, run_dir, tracing=False, trace_engine="torch", *, 
                                5324, profile["readiness_timeout_s"])
                 for role in ("small", "large"):
                     write_json(run_dir / f"{role}_concurrent.json", smoke_model(profile[role], cache))
-                run_queries(profile, subset_dir, run_dir, nl_smoke=nl_smoke)
-        if profile.get("workload") == "rotowire_random":
+                if action == "overhead":
+                    from reasondb.reproduction.overhead import run_overhead_ab
+                    manifest["overhead_ab"] = run_overhead_ab(profile, subset_dir, run_dir, cache,
+                                                              set_stage=set_stage, **(overhead_args or {}))
+                else:
+                    run_queries(profile, subset_dir, run_dir, nl_smoke=nl_smoke)
+        if profile.get("workload") == "rotowire_random" and action != "overhead":
             manifest["workload_summary"] = json.loads((run_dir / "workload_summary.json").read_text())
+            from reasondb.reproduction.profile import planned_runs
+            expected = planned_runs(profile)
             if (manifest["workload_summary"].get("status") != "completed"
-                    or manifest["workload_summary"].get("scored_queries") != 60):
-                raise RuntimeError("Full Rotowire workload did not score all 60 queries")
+                    or manifest["workload_summary"].get("scored_queries") != expected):
+                raise RuntimeError(f"Rotowire workload did not score all {expected} planned runs")
         backend_errors = []
         for path in run_dir.glob("*_requests.jsonl"):
             for line in path.read_text().splitlines():
@@ -362,8 +422,14 @@ def run(profile, profile_path, run_dir, tracing=False, trace_engine="torch", *, 
         (run_dir / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
         raise
     finally:
+        if stack_log is not None:
+            faulthandler.cancel_dump_traceback_later()
+            faulthandler.disable()
+            stack_log.close()
+        manifest["finished_utc"] = datetime.now(timezone.utc).isoformat()
         manifest["total_wall_s"] = time.perf_counter()-started
-        manifest["cache_bytes_after_run"] = sum(p.stat().st_size for p in cache.rglob("*") if p.is_file()) if cache.exists() else 0
+        manifest["cache_bytes_after_run"] = directory_bytes(cache)
+        manifest["host_memory_at_end"] = meminfo()
         write_json(run_dir / "manifest.json", manifest)
         if (run_dir / "resources.jsonl").exists():
             shutil.copyfile(run_dir / "resources.jsonl", profiling_dir / "resources.jsonl")
@@ -384,13 +450,19 @@ def run(profile, profile_path, run_dir, tracing=False, trace_engine="torch", *, 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("doctor", "run", "profile", "profile-nsys", "inspect", "access"))
+    parser.add_argument("action", choices=("doctor", "run", "profile-light", "profile", "profile-nsys",
+                                           "overhead", "inspect", "access"),
+                        help="run: no telemetry; profile-light: low-overhead timing telemetry (baseline); "
+                             "profile/profile-nsys: detailed diagnostics with kernel traces; "
+                             "overhead: telemetry off/light/detailed A/B on fixed requests")
     parser.add_argument("--config", default="/opt/stretto/configs/single_gpu.json")
+    parser.add_argument("--ab-reports", type=int, default=96, help="overhead: reports per request")
+    parser.add_argument("--ab-rounds", type=int, default=5, help="overhead: interleaved rounds")
     parser.add_argument("--nl-smoke", action="store_true",
                         help="Opt into the extra NL smoke before the fixed benchmark; generated multi-level plans may be unsupported")
     args = parser.parse_args()
-    if args.nl_smoke and args.action not in ("run", "profile", "profile-nsys"):
-        parser.error("--nl-smoke requires run, profile, or profile-nsys")
+    if args.nl_smoke and args.action not in ("run", "profile-light", "profile", "profile-nsys"):
+        parser.error("--nl-smoke requires run, profile-light, profile, or profile-nsys")
     profile = load_profile(args.config)
     if args.action == "inspect":
         from reasondb.reproduction.profile import build_configurator
@@ -417,8 +489,12 @@ def main():
             (run_dir / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
+        telemetry = {"run": "off", "profile-light": "light", "profile": "detailed",
+                     "profile-nsys": "detailed", "overhead": "off"}[args.action]
         run(profile, args.config, run_dir, tracing=args.action in ("profile", "profile-nsys"),
-            trace_engine="nsys" if args.action == "profile-nsys" else "torch", nl_smoke=args.nl_smoke)
+            trace_engine="nsys" if args.action == "profile-nsys" else "torch", nl_smoke=args.nl_smoke,
+            telemetry=telemetry, action=args.action,
+            overhead_args={"reports": args.ab_reports, "rounds": args.ab_rounds})
 
 
 if __name__ == "__main__":

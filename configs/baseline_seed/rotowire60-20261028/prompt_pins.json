@@ -1,0 +1,384 @@
+{
+  "text_qa": {},
+  "vision": {},
+  "precomputed_ops": [],
+  "operator_configs": {
+    "QaFilterJoin|{_T0.name} equals {_T1.name}|_T0|_T1": {
+      "question_template": "Does {_T0.name} match {_T1.name}?",
+      "keep_answer": "yes"
+    },
+    "TraditionalJoin|{_T0.name} equals {_T1.name}|_T0|_T1": {
+      "join_condition": "{_T0.name} = {_T1.name}",
+      "join_type": "inner"
+    },
+    "QaFilterJoin|{_T0.game_id} equals {_T1.game_id}|_T0|_T1": {
+      "question_template": "Does {_T0.game_id} equal {_T1.game_id}?",
+      "keep_answer": "yes"
+    },
+    "TraditionalJoin|{_T0.game_id} equals {_T1.game_id}|_T0|_T1": {
+      "join_condition": "{_T0.game_id} = {_T1.game_id}",
+      "join_type": "inner"
+    },
+    "TextQaFilter|{_T0.name} won the game according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} win the game?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} won the game according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} won%'"
+    },
+    "TextQaFilter|{_T0.name} scored more than 100 total points according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} score more than 100 total points?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} scored more than 100 total points according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% scored more than 100%'"
+    },
+    "TextQaFilter|{_T0.name} had more than 20 rebounds according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} have more than 20 rebounds?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} had more than 20 rebounds according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% had more than 20 rebounds%'"
+    },
+    "TextQaFilter|{_T0.name} had more than 25 assists according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} have more than 25 assists according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} had more than 25 assists according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% had more than 25 assists%'"
+    },
+    "TextQaFilter|{_T0.name} was the favorite team according to {_T0.report}|_T0": {
+      "question_template": "Was {_T0.name} the favorite team according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} was the favorite team according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%' || {_T0.name} || ' was the favorite team%'"
+    },
+    "TextQaFilter|{_T0.name} was the underdog team according to {_T0.report}|_T0": {
+      "question_template": "Was {_T0.name} the underdog team according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} was the underdog team according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} was the underdog%'"
+    },
+    "TextQaFilter|{_T0.name} scored more than 30 points in the 4th quarter according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} score more than 30 points in the 4th quarter?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} scored more than 30 points in the 4th quarter according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} scored more than 30 points in the 4th quarter%'"
+    },
+    "TextQaFilter|{_T0.name} scored more than 25 points in the 3rd quarter according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} score more than 25 points in the 3rd quarter?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} scored more than 25 points in the 3rd quarter according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} scored more than 25 points in the 3rd quarter%'"
+    },
+    "TextQaFilter|{_T0.name} was behind at halftime according to {_T0.report}|_T0": {
+      "question_template": "Was {_T0.name} behind at halftime according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} was behind at halftime according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} was behind at halftime%'"
+    },
+    "TextQaFilter|{_T0.name} was leading at halftime according to {_T0.report}|_T0": {
+      "question_template": "Was {_T0.name} leading at halftime according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} was leading at halftime according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} was leading at halftime%'"
+    },
+    "TextQaFilter|{_T0.name} had more than 10 assists according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} have more than 10 assists?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} had more than 10 assists according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% had more than 10 assists%'"
+    },
+    "TextQaFilter|{_T0.name} scored more than 20 points according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} score more than 20 points?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} scored more than 20 points according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name} scored more than 20 points%'"
+    },
+    "TextQaFilter|{_T0.name} had more than 5 rebounds according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} have more than 5 rebounds?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} had more than 5 rebounds according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% had more than 5 rebounds%'"
+    },
+    "TextQaFilter|{_T0.name} had more than 3 steals according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} have more than 3 steals?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} had more than 3 steals according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% had more than 3 steals%'"
+    },
+    "TextQaFilter|{_T0.name} had more than 2 blocks according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} have more than 2 blocks?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} had more than 2 blocks according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% had more than 2 blocks%'"
+    },
+    "TextQaFilter|{_T0.name} played in the winning team according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} play in the winning team according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} played in the winning team according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%' || {_T0.name} || ' played in the winning team%'"
+    },
+    "TextQaFilter|{_T0.name} played in the loosing team according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} play in the losing team according to the report?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} played in the loosing team according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% played in the losing team%'"
+    },
+    "TextQaFilter|{_T0.name} was part of the starting lineup according to {_T0.report}|_T0": {
+      "question_template": "Was {_T0.name} part of the starting lineup?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} was part of the starting lineup according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%' || {_T0.name} || ' was part of the starting lineup%'"
+    },
+    "TextQaFilter|{_T0.name} attempted more than 15 field goals according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} attempt more than 15 field goals?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} attempted more than 15 field goals according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%{_T0.name}% attempted more than 15 field goals%'"
+    },
+    "TextQaFilter|{_T0.name} played more than 30 minutes according to {_T0.report}|_T0": {
+      "question_template": "Did {_T0.name} play more than 30 minutes?",
+      "context": "_T0.report",
+      "keep_answer": "yes"
+    },
+    "TraditionalFilter|{_T0.name} played more than 30 minutes according to {_T0.report}|_T0": {
+      "filter_condition": "{_T0.report} LIKE '%played more than 30 minutes%'"
+    },
+    "CodegenExtract|From {_T0.report} extract the total points [Total points] for {_T0.name} |_T0": {
+      "task_description": "Extract the total points for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the total points [Total points] for {_T0.name} |_T0": {
+      "question_template": "What are the total points scored by {_T0.name} in the game described?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the percentage of field goals [Percentage_of_field_goals] for {_T0.name} |_T0": {
+      "task_description": "Extract the percentage of field goals for the given team name.",
+      "input_column": "_T0.report",
+      "data_type": "FLOAT"
+    },
+    "TextQaExtract|From {_T0.report} extract the percentage of field goals [Percentage_of_field_goals] for {_T0.name} |_T0": {
+      "question_template": "What is the percentage of field goals for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "FLOAT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of wins [Wins] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of wins for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of wins [Wins] for {_T0.name} |_T0": {
+      "question_template": "How many wins does the team {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of points in 1st quarter [Points_in_1st_quarter] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of points in the 1st quarter for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of points in 1st quarter [Points_in_1st_quarter] for {_T0.name} |_T0": {
+      "question_template": "What is the number of points in the 1st quarter for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of team assists [Number_of_team_assists] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of team assists for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of team assists [Number_of_team_assists] for {_T0.name} |_T0": {
+      "question_template": "What is the number of team assists for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of rebounds [Rebounds] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of rebounds for the given team name.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of rebounds [Rebounds] for {_T0.name} |_T0": {
+      "question_template": "How many rebounds did {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the percentage of 3 points [Percentage_of_3_points] for {_T0.name} |_T0": {
+      "task_description": "Extract the percentage of 3 points for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "FLOAT"
+    },
+    "TextQaExtract|From {_T0.report} extract the percentage of 3 points [Percentage_of_3_points] for {_T0.name} |_T0": {
+      "question_template": "What is the percentage of 3 points for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "FLOAT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of points in 4th quarter [Points_in_4th_quarter] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of points in the 4th quarter for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of points in 4th quarter [Points_in_4th_quarter] for {_T0.name} |_T0": {
+      "question_template": "What is the number of points in the 4th quarter for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of losses [Losses] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of losses for the team mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of losses [Losses] for {_T0.name} |_T0": {
+      "question_template": "How many losses does the {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of turnovers [Turnovers] for the team {_T0.name} |_T0": {
+      "task_description": "Extract the number of turnovers for the team specified in the column 'intermediate1.name' from the text in the column 'intermediate1.report'.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of turnovers [Turnovers] for the team {_T0.name} |_T0": {
+      "question_template": "How many turnovers did the team {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of field goals made [Field_goals_made] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of field goals made for the player",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of field goals made [Field_goals_made] for {_T0.name} |_T0": {
+      "question_template": "How many field goals were made by {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of minutes played [Minutes_played] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of minutes played for the player mentioned in the text.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of minutes played [Minutes_played] for {_T0.name} |_T0": {
+      "question_template": "How many minutes did {_T0.name} play?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of assists [Assists] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of assists for the player mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of assists [Assists] for {_T0.name} |_T0": {
+      "question_template": "How many assists did {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of personal fouls [Personal_fouls] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of personal fouls for the player mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of personal fouls [Personal_fouls] for {_T0.name} |_T0": {
+      "question_template": "How many personal fouls did {_T0.name} commit?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of steals [Steals] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of steals for the player mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of steals [Steals] for {_T0.name} |_T0": {
+      "question_template": "How many steals did {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of total rebounds [Total_rebounds] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of total rebounds for the player mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of total rebounds [Total_rebounds] for {_T0.name} |_T0": {
+      "question_template": "What is the number of total rebounds for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of field goals attempted [Field_goals_attempted] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of field goals attempted for the player mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of field goals attempted [Field_goals_attempted] for {_T0.name} |_T0": {
+      "question_template": "What is the number of field goals attempted for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of turnovers [Turnovers] for the player {_T0.name} |_T0": {
+      "task_description": "Extract the number of turnovers for the player from the text.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of turnovers [Turnovers] for the player {_T0.name} |_T0": {
+      "question_template": "What is the number of turnovers for {_T0.name}?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of blocks [Blocks] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of blocks for the given player name.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of blocks [Blocks] for {_T0.name} |_T0": {
+      "question_template": "How many blocks did {_T0.name} have?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    },
+    "CodegenExtract|From {_T0.report} extract the number of points [Points] for {_T0.name} |_T0": {
+      "task_description": "Extract the number of points for the player mentioned in the report.",
+      "input_column": "_T0.report",
+      "data_type": "INT"
+    },
+    "TextQaExtract|From {_T0.report} extract the number of points [Points] for {_T0.name} |_T0": {
+      "question_template": "How many points did {_T0.name} score?",
+      "context": "_T0.report",
+      "data_type": "INT"
+    }
+  },
+  "filter_stats": {}
+}

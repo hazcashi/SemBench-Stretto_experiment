@@ -148,6 +148,53 @@ tmux attach -t stretto60
 
 若更新 GitHub 程式，先停止目前實驗，再重新執行第 4 節的 pull 與第 5 節；新 source hash 會使用新實驗目錄，避免混用不同版本的 checkpoint。
 
+### Metadata 清理卡住的 recovery 路徑
+
+2026-10-28 的實機診斷發現，DuckDB 1.3.0／VSS 在反覆新增、刪除帶 HNSW 索引的暫存 metadata embedding 時可能卡住。堆疊停在 `DatabaseMetadata.clean_up()` 的 embedding `DELETE`；GPU 沒有工作。小型 CPU 重現亦卡住，並非正常 LLM 推論延遲。
+
+保留已解壓 bundle 與原實驗目錄，使用以下明確啟用的相容性修正：
+
+```bash
+/opt/venv/bin/python /workspace/SemBench-Stretto_experiment/scripts/run_full_rotowire_recovery.py --env-file /workspace/stretto-run/.env
+```
+
+目前 recovery v2 在 metadata prepare 後移除 main connection 的暫存 metadata HNSW 索引；原本的 cosine-distance／threshold／排序 SQL 改走 scan。持久化 metadata 索引保留。v1 的「刪除前移除、清理後重建」雖通過清理，但在第 22 題的 embedding INSERT 原生程式崩潰（SIGSEGV），因此不再重建暫存索引。崩潰堆疊位置確定；尚不能僅憑 Python 堆疊斷言所有原生崩潰的內部原因。
+
+v2 不修改已凍結 bundle、模型、KV 設定或查詢最佳化邏輯；相同 bundle 的完整評分 checkpoint 仍會驗證並接續。metadata 的實體搜尋路徑改變，不能宣稱原封不動的上游執行；精確 scan 與近似索引在邊界案例的結果也可能不同。勿與原 launcher 同時執行。
+
+每個新 run 保存 `runtime_overlay.json`（修正腳本 SHA256、計時限制）及 `python-stacks.log`（每 120 秒的診斷堆疊；其中 `Timeout` 字樣不代表實驗被終止）。metadata scan 與額外診斷的成本尚未獨立量測，原 run、recovery v1 與 v2 的時間應分開報告。堆疊診斷僅顯示呼叫位置，不能作為 GPU trace。
+
+v2 已通過 3 項 CPU 回歸測試：兩組各 100 輪新增／刪除、清空／保留其他資料、prepare 後移除暫存索引、保留持久化索引與 cosine 查詢結果。v1 完成至 21 題後崩潰；v2 從第 22 題接續，尚待實機驗收。若正常中斷無法返回，先保留堆疊與 checkpoints 再處理，不要反覆啟動新程序。
+
+### 夜間監控（有上限的自動接續）
+
+只在遠端執行，無須讓本機 SSH 保持連線。先確保 recovery v2 的腳本已部署，然後以目前實驗的真實目錄啟動：
+
+```bash
+tmux new-session -d -s stretto-watch /opt/venv/bin/python /workspace/SemBench-Stretto_experiment/scripts/watch_rotowire_overnight.py --experiment-dir /results/full-rotowire60/dfd4e05053fa-profile --env-file /workspace/stretto-run/.env
+cat /workspace/stretto-run/overnight/status.json
+```
+
+每 30 秒檢查程序與推論／事件檔案進展；資源採樣、堆疊 dump 不算工作進展。無進展超過 45 分鐘且連續三次 GPU 使用率為 0，才保存診斷並嘗試中斷／重啟；仍可能誤判，這是恢復策略，不是證明 deadlock 的判定。程序自行退出也會接續，每次重試前等待 60 秒。預設最多重啟 3 次，超過上限會停止相關服務並記錄需人工檢查；不會修改 code、跳過失敗題、刪除結果或 destroy instance，因此租機仍需自行管理。未實測所有故障注入情境。
+
+本次使用者於 2026-10-29 明確要求持續重試，已將遠端監控改用 `--max-restarts 0`（無次數上限）。需停掉舊監控後再執行：
+
+```bash
+tmux new-session -d -s stretto-watch /opt/venv/bin/python /workspace/SemBench-Stretto_experiment/scripts/watch_rotowire_overnight.py --experiment-dir /results/full-rotowire60/dfd4e05053fa-profile --env-file /workspace/stretto-run/.env --max-restarts 0
+```
+
+此模式直到 60 題完成或出現 STOP 才結束一般重試；重複確定性錯誤可能永遠無法完成。它不會自動修新的程式錯誤，租金持續計算。若監控本身遇到例外或偵測到多個 runner，仍會停止並等待人工處理；無法保證所有故障都自動恢復。完成後不會自動 stop／destroy Vast。
+
+恢復只沿用已驗證的 scored checkpoints，未完成的題目重跑；需要重開服務的 startup smokes 也會再執行。重啟後 console 保存在 `/workspace/stretto-run/overnight/attempt-N.log`，原 `stretto60` 視窗不會自動顯示新 attempt。狀態與事件保存在同目錄的 `status.json`／`events.jsonl`。
+
+要取消自動監控、保留目前實驗繼續跑：
+
+```bash
+touch /workspace/stretto-run/overnight/STOP
+```
+
+最多 30 秒後生效。若要手動停實驗或更新 code，先停監控並確認 `status.json` 是 `monitor_stopped`，避免它把手動停止當成故障再啟動。之後重新啟動監控前須移除這個明確的 STOP 檔；不要重複啟動多個監控程序。
+
 ## 8. 結果在哪、怎樣才算完成
 
 - `/results/full-rotowire60/<hash>-profile/state/progress.json`：進度及最後一個 run。

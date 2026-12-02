@@ -5,6 +5,10 @@ from pathlib import Path
 
 from reasondb.config.model_registry import ModelRegistry
 
+# Files a seeded experiment copies instead of re-running phase 0 (8B filter statistics,
+# upstream query generation) and instead of re-asking GPT-4o for already pinned configs.
+SEED_FILES = ("filter_stats.json", "queries.json", "prompt_pins.json", "preparation.json", "identity.json")
+
 
 def load_profile(path):
     profile = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -17,8 +21,26 @@ def load_profile(path):
                          "port": spec.port, "method_prefix": spec.method_prefix}
     if profile["small"]["port"] == profile["large"]["port"]:
         raise ValueError("model ports must be distinct")
-    if profile["compression_ratio"] != 0.8 or profile["batch_size"] != 1:
-        raise ValueError("v1 supports physical cr=0.8 and batch_size=1 only")
+    batch = profile["batch_size"]
+    if profile["compression_ratio"] != 0.8 or not (batch == "auto" or (type(batch) is int and batch in (1, 2, 4, 8, 16, 32, 64))):
+        raise ValueError("single-GPU baseline supports physical cr=0.8 and batch_size=\"auto\" (upstream sizing) or 1/2/4/8/16/32/64")
+    if profile.get("metadata_workaround") not in (None, "v2"):
+        raise ValueError("metadata_workaround must be absent or \"v2\"")
+    selection = profile.get("query_indices")
+    if selection is not None or "repeats" in profile:
+        if profile.get("workload") != "rotowire_random":
+            raise ValueError("query_indices/repeats only apply to the rotowire_random workload")
+        if (not isinstance(selection, list) or not selection or len(set(selection)) != len(selection)
+                or any(type(i) is not int or not 0 <= i < 60 for i in selection)):
+            raise ValueError("query_indices must be distinct 0-based indices into the 60 generated queries")
+        if type(profile.get("repeats", 1)) is not int or not 1 <= profile.get("repeats", 1) <= 10:
+            raise ValueError("repeats must be an integer from 1 to 10")
+    seed = profile.get("seed_state")
+    if seed is not None:
+        if profile.get("workload") != "rotowire_random":
+            raise ValueError("seed_state only applies to the rotowire_random workload")
+        if not isinstance(seed, dict) or not seed.get("path") or set(seed.get("files", {})) != set(SEED_FILES):
+            raise ValueError(f"seed_state needs a path and sha256 for exactly {SEED_FILES}")
     if profile["reports_limit"] <= 0:
         raise ValueError("reports_limit must be positive")
     if profile.get("workload", "fixed") not in ("fixed", "rotowire_random"):
@@ -29,6 +51,13 @@ def load_profile(path):
         raise ValueError("rotowire_random requires all 728 reports and 60 queries")
     profile["cache_namespace"] = profile["name"] + "_" + hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()[:12]
     return profile
+
+
+def planned_runs(profile):
+    """Scored benchmark executions a completed workload must contain."""
+    if profile.get("query_indices") is not None:
+        return len(profile["query_indices"]) * profile.get("repeats", 1)
+    return profile.get("expected_queries", 1)
 
 
 def build_configurator(profile):

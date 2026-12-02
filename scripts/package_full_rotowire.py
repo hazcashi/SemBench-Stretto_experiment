@@ -33,9 +33,15 @@ def package(destination):
         if digest != provenance["files"][relative]["sha256"]:
             raise RuntimeError(f"Upstream dataset mismatch: {relative}")
     for relative in ("scripts/run_full_rotowire.py", "scripts/reproduce_in_container.py",
-                     "configs/rotowire_full60.json", "configs/source_provenance.json",
-                     "docs/full_rotowire_vast.md", "docker/image.txt"):
+                     "configs/rotowire_full60.json", "configs/baseline_rotowire60.json",
+                     "configs/baseline_rotowire5x3.json",
+                     "configs/source_provenance.json", "docs/full_rotowire_vast.md",
+                     "docs/baseline_runbook.md", "docs/baseline_definition.md",
+                     "docs/changes_vs_upstream.md", "docker/image.txt"):
         files[relative] = ROOT / relative
+    # Phase-0 seed (filter stats, 60 queries, GPT-4o config pins); hashes are in the config.
+    for path in sorted((ROOT / "configs/baseline_seed").rglob("*.json")):
+        files[path.relative_to(ROOT).as_posix()] = path
     for path in (ROOT / "tests").glob("test_*.py"):
         files["tests/" + path.name] = path
     source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()

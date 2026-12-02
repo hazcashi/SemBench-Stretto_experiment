@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
 import time
 import traceback
 
@@ -40,21 +41,47 @@ def check_backend_errors(run_dir):
                     raise RuntimeError(f"Backend error in {path.name}; query is not checkpointed")
 
 
-def load_checkpoint(directory, expected_id):
+def load_checkpoint(directory, expected_id, outputs=("benchmark.csv", "silver.csv"), status="scored"):
     """Never skip work based only on a directory or a partially written CSV."""
     directory = Path(directory)
     marker = directory / "completed.json"
     if not marker.exists():
         return None
     row = json.loads(marker.read_text(encoding="utf-8"))
-    if row.get("query_id") != expected_id or row.get("metrics_status") != "scored":
+    if row.get("query_id") != expected_id or row.get("metrics_status") != status:
         raise RuntimeError(f"Mismatched/incomplete query checkpoint: {directory}")
-    if set(row.get("output_sha256", {})) != {"benchmark.csv", "silver.csv"}:
+    if set(row.get("output_sha256", {})) != set(outputs):
         raise RuntimeError(f"Incomplete output checkpoint: {directory}")
     for name, digest in row["output_sha256"].items():
         if sha256(directory / name) != digest:
             raise RuntimeError(f"Damaged output checkpoint: {directory / name}")
     return row
+
+
+def apply_seed_state(seed, state, identity):
+    """Copy phase-0 outputs from an earlier run instead of recomputing them.
+
+    Reuses the 8B filter statistics, the 60 queries generated from them, and the
+    GPT-4o operator-config pins (upstream SimulateStore prompt pinning). Refuses seeds
+    whose files changed or that were computed on different Rotowire tables.
+    """
+    source = Path(seed["path"])
+    for name, digest in seed["files"].items():
+        if sha256(source / name) != digest:
+            raise RuntimeError(f"Seed state file changed: {source / name}")
+    previous = json.loads((source / "identity.json").read_text(encoding="utf-8"))
+    if previous.get("tables") != identity["tables"]:
+        raise RuntimeError("Seed state was computed on different Rotowire tables")
+    for name in ("queries.json", "prompt_pins.json", "filter_stats.json"):
+        temporary = state / (name + ".tmp")
+        shutil.copyfile(source / name, temporary)
+        temporary.replace(state / name)
+    atomic_json(state / "preparation.json", {
+        "seeded": True, "seed_source": seed.get("source"), "seed_files_sha256": seed["files"],
+        "original_preparation": json.loads((source / "preparation.json").read_text(encoding="utf-8")),
+        "filter_stats_wall_s": None,
+        "scope": ("phase 0 not re-run: 8B filter statistics, the 60 generated queries and "
+                  "GPT-4o operator-config pins were copied from the seed run")})
 
 
 def generate_queries(payload):
@@ -69,7 +96,7 @@ def generate_queries(payload):
     return queries
 
 
-def save_progress(run_dir, state, rows, *, status, total=60, error=None):
+def save_progress(run_dir, state, rows, *, status, total=60, error=None, selection=None):
     summary = {"status": status, "expected_queries": total, "scored_queries": len(rows),
                "resumed_queries": sum(bool(r.get("resumed")) for r in rows),
                "state_dir": str(state), "reference": "8B vanilla silver, not human labels",
@@ -79,18 +106,123 @@ def save_progress(run_dir, state, rows, *, status, total=60, error=None):
     summary["timing_scope"] = "per-query sums across source runs; excludes service startup and phase-0 preparation"
     if (state / "preparation.json").exists():
         summary["preparation"] = json.loads((state / "preparation.json").read_text())
+    if selection:
+        summary["selection"] = selection
+        summary["reference_wall_sum_s"] = sum(r.get("reference_wall_s", 0) for r in rows if r.get("repeat") == 1)
+        summary["timing_scope"] += "; reference runs once per selected query (counted on repeat 1)"
     if error:
         summary["error"] = error
     atomic_json(run_dir / "queries.json", rows)
     atomic_json(run_dir / "workload_summary.json", summary)
     atomic_json(state / "progress.json", {**summary, "latest_run": str(run_dir)})
-    fields = ["query_index", "query_id", "wall_s", "reference_wall_s", "rows",
+    fields = ["query_index", "repeat", "query_id", "wall_s", "reference_wall_s", "rows",
               "configuring_s", "candidate_sampling_s", "optimizer_solve_s", "execution_s",
               "precision", "recall", "f1_score", "source_run_id", "resumed"]
     with (run_dir / "metrics.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def run_selected(profile, queries, state, run_dir, rows, executor, optimizer, reference_optimizer,
+                 guarantees, logger, sidecar, save_pins):
+    """Run chosen queries several times each, in rotating rounds.
+
+    Rounds (q1 r1, q2 r1, ..., q1 r2, ...) spread drift and one-time warm-up across
+    queries instead of piling them onto one query's first repeat. Every repeat uses the
+    same per-query seed as the 60-query loop, so repeats differ only by measured timing
+    (and any plan change the optimizer makes because of it). The 8B reference is
+    deterministic and runs once per query; every repeat is scored against it.
+    """
+    import torch
+    from reasondb.evaluation.metrics.metrics_manager import confusion_counts, precision_recall_f1
+    from reasondb.evaluation.row_signature import RowSignature
+    from reasondb.query_plan.query import Queries
+
+    selection = {"query_indices": profile["query_indices"], "repeats": profile.get("repeats", 1),
+                 "method": profile.get("query_selection")}
+    total = len(profile["query_indices"]) * selection["repeats"]
+
+    def progress(status, error=None):
+        save_progress(run_dir, state, rows, status=status, total=total, error=error, selection=selection)
+
+    progress("running")
+    with executor:
+        for repeat in range(1, selection["repeats"] + 1):
+            for index in profile["query_indices"]:
+                query = queries[index]
+                qid = query_id(query)
+                query_dir = state / f"query-{index:03d}"
+                repeat_dir = query_dir / f"repeat-{repeat}"
+                reference_dir = query_dir / "reference"
+                label = f"[{len(rows) + 1}/{total}] query {index} repeat {repeat}"
+                previous = load_checkpoint(repeat_dir, qid, outputs=("benchmark.csv",))
+                if previous:
+                    rows.append({**previous, "resumed": True})
+                    print(f"{label}: resume scored checkpoint", flush=True)
+                    progress("running")
+                    continue
+                repeat_dir.mkdir(parents=True, exist_ok=True)
+                atomic_json(sidecar, {"query_index": index, "query_id": qid, "repeat": repeat})
+                print(f"{label}: benchmark {qid[:12]}: {query.query}", flush=True)
+                executor.logger = logger / f"query-{index:03d}-repeat-{repeat}"
+                executor.optimizer, executor.name, executor.role = optimizer, "optim_global", "sweep"
+                random.seed(profile["seed"] + index)
+                torch.manual_seed(profile["seed"] + index)
+                set_stage("benchmark")
+                started = time.perf_counter()
+                benchmark = executor.execute_benchmark(Queries(deepcopy(query)), *guarantees,
+                                                       skip_nl_translation=True, results_cache_dir=None)
+                elapsed = time.perf_counter() - started
+                check_backend_errors(run_dir)
+                frame = benchmark.results[query.query]
+                frame.to_csv(repeat_dir / "benchmark.csv", index=False)
+
+                reference = load_checkpoint(reference_dir, qid, outputs=("silver.csv",), status="reference")
+                if reference is None:
+                    reference_dir.mkdir(parents=True, exist_ok=True)
+                    set_stage("reference")
+                    executor.logger = logger / f"query-{index:03d}-reference"
+                    executor.optimizer, executor.name, executor.role = reference_optimizer, "silver_8b", "label"
+                    started = time.perf_counter()
+                    labels = executor.execute_benchmark(Queries(deepcopy(query)), skip_nl_translation=True,
+                                                        results_cache_dir=None)
+                    reference_wall = time.perf_counter() - started
+                    check_backend_errors(run_dir)
+                    labels.results[query.query].to_csv(reference_dir / "silver.csv", index=False)
+                    reference = {"query_index": index, "query_id": qid, "metrics_status": "reference",
+                                 "reference_wall_s": reference_wall, "source_run_id": run_dir.name,
+                                 "reference_pipelines": labels.tuned_pipelines[query.query],
+                                 "output_sha256": {"silver.csv": sha256(reference_dir / "silver.csv")}}
+                    atomic_json(reference_dir / "completed.json", reference)
+                    del labels
+                import pandas as pd
+                silver = pd.read_csv(reference_dir / "silver.csv")
+                metrics = precision_recall_f1(*confusion_counts(RowSignature.of(frame).hashes,
+                                                                RowSignature.of(silver).hashes))
+                cost = benchmark.costs[query.query].to_json()
+                components = cost.get("component_times", {})
+                row = {"stage": "benchmark", "query_index": index, "repeat": repeat, "query_id": qid,
+                       "query": query.query, "wall_s": elapsed,
+                       "reference_wall_s": reference["reference_wall_s"] if repeat == 1 else 0,
+                       "reference_source_run_id": reference["source_run_id"], "rows": len(frame), "cost": cost,
+                       "configuring_s": components.get("configuring"),
+                       "candidate_sampling_s": components.get("profiling"),
+                       "optimizer_solve_s": components.get("optimizer_solve"),
+                       "execution_s": components.get("execution"),
+                       "tuned_pipelines": benchmark.tuned_pipelines[query.query],
+                       "metrics_status": "scored", "metrics_against": "8B vanilla silver (not human labels)",
+                       "source_run_id": run_dir.name, "resumed": False, **metrics,
+                       "output_dir": str(repeat_dir),
+                       "output_sha256": {"benchmark.csv": sha256(repeat_dir / "benchmark.csv")},
+                       "silver_sha256": reference["output_sha256"]["silver.csv"]}
+                save_pins()
+                atomic_json(repeat_dir / "completed.json", row)
+                rows.append(row)
+                progress("running")
+                print(f"{label}: scored rows={len(frame)} F1={metrics['f1_score']:.4f} wall={elapsed:.1f}s", flush=True)
+                del benchmark, frame, silver
+    progress("completed")
 
 
 def run_full_workload(profile, data_dir, run_dir):
@@ -132,6 +264,10 @@ def run_full_workload(profile, data_dir, run_dir):
     if identity_path.exists() and json.loads(identity_path.read_text()) != identity:
         raise RuntimeError("Experiment source/config/data changed; use a new experiment directory")
     atomic_json(identity_path, identity)
+    seed = profile.get("seed_state")
+    if seed and not (state / "filter_stats.json").exists():
+        print(f"Seeding phase-0 state from {seed['path']}", flush=True)
+        apply_seed_state(seed, state, identity)
     pin_path = state / "prompt_pins.json"
     pins = PromptPins()
     if pin_path.exists():
@@ -196,6 +332,10 @@ def run_full_workload(profile, data_dir, run_dir):
         queries.dump(run_dir / "workload")
         guarantees = (PrecisionGuarantee(profile["precision"]), RecallGuarantee(profile["recall"]))
         executor.optimizer, executor.name, executor.role = optimizer, "optim_global", "sweep"
+        if profile.get("query_indices") is not None:
+            run_selected(profile, list(queries), state, run_dir, rows, executor, optimizer,
+                         reference_optimizer, guarantees, logger, sidecar, save_pins)
+            return
         save_progress(run_dir, state, rows, status="running")
         with executor:
             for index, query in enumerate(queries):
@@ -259,7 +399,14 @@ def run_full_workload(profile, data_dir, run_dir):
     except BaseException as exc:
         atomic_json(state / "last_failure.json", {"query_index": current_index,
                     "run": str(run_dir), "traceback": traceback.format_exc()})
-        save_progress(run_dir, state, rows, status="failed", error=type(exc).__name__)
+        if profile.get("query_indices") is not None:
+            save_progress(run_dir, state, rows, status="failed", error=type(exc).__name__,
+                          total=len(profile["query_indices"]) * profile.get("repeats", 1),
+                          selection={"query_indices": profile["query_indices"],
+                                     "repeats": profile.get("repeats", 1),
+                                     "method": profile.get("query_selection")})
+        else:
+            save_progress(run_dir, state, rows, status="failed", error=type(exc).__name__)
         raise
     finally:
         try:
